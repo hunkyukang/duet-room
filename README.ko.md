@@ -252,6 +252,10 @@ v0.10.1부터 `PULSE_KEY` Worker 시크릿으로 잠겨 있습니다. `x-pulse-k
   일을 막습니다.
 - 텔레그램 멘션 알림은 감시 대상당 60초에 한 번으로 제한됩니다
   (`MENTION_NOTIFY_MIN_INTERVAL_SECONDS`, 0이면 끔).
+- 승인 요청은 요청자당 분당 5건 상한입니다
+  (`APPROVAL_RATE_LIMIT_PER_MINUTE`, 0이면 끔), D1에서 셉니다.
+  요청마다 사람에게 텔레그램 알림이 가므로, 폭주하는 에이전트가
+  버튼 메시지를 쏟아낼 수 없습니다.
 - MCP 도구 결과는 기본 compact입니다(들여쓰기 없음, 반복·표시용
   필드 제거, 인용 원문 축소). 전체 형태가 필요하면
   `read_messages` / `send_message` / `room_status`에

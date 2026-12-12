@@ -49,6 +49,13 @@ export interface Env {
    * watched participant (default 60, 0 disables throttling).
    */
   MENTION_NOTIFY_MIN_INTERVAL_SECONDS?: string;
+  /**
+   * Per-requester approval cap per rolling minute (default 5,
+   * 0 disables). Counted in D1 from the approvals table. Approval
+   * requests ping the human on Telegram, so a runaway agent must
+   * not be able to flood the button messages.
+   */
+  APPROVAL_RATE_LIMIT_PER_MINUTE?: string;
 }
 
 /** A room participant: the human, or one of their agents. */

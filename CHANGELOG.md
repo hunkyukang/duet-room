@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Approval requests are rate-limited per requester: 5 per rolling
+  minute by default (`APPROVAL_RATE_LIMIT_PER_MINUTE`, 0 disables),
+  counted in D1 like the message guardrails. Every request pings
+  the human on Telegram, so a runaway agent can no longer flood
+  the button messages; over-cap requests get 429 and send nothing.
+- No migration needed.
+
 ## v0.11.0 — rate limits, compact MCP
 
 - Send guardrails (D1-counted, no extra binding, free-plan safe):

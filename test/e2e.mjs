@@ -143,6 +143,7 @@ const server = spawn(
     "--var", "PULSE_KEY:e2e-pulse-key",
     "--var", "MESSAGE_RATE_LIMIT_PER_MINUTE:40",
     "--var", "MENTION_NOTIFY_MIN_INTERVAL_SECONDS:0",
+    "--var", "APPROVAL_RATE_LIMIT_PER_MINUTE:3",
   ],
   { stdio: ["ignore", "pipe", "pipe"], env: wranglerEnv, detached: true },
 );
@@ -1497,6 +1498,48 @@ try {
   });
   check("oversized approval payload rejected (413)",
     hugePayload.status === 413);
+
+  // Approval creation rate limit (APPROVAL_RATE_LIMIT_PER_MINUTE=3 in
+  // the dev server): muse already created 2 approvals above, so one
+  // more fits and the next is 429 with no Telegram message sent. The
+  // cap is per requester, so duet can still ask.
+  const thirdApproval = await rest(TOKENS.muse, "/api/approvals", {
+    method: "POST",
+    body: JSON.stringify({ title: "세 번째", body: `레이트 리밋 테스트 (${MARK})` }),
+  });
+  check("approval within the per-minute cap succeeds",
+    thirdApproval.status === 201);
+  const telegramBeforeFlood = telegramCalls.length;
+  const floodedApproval = await rest(TOKENS.muse, "/api/approvals", {
+    method: "POST",
+    body: JSON.stringify({ title: "네 번째", body: `레이트 리밋 테스트 (${MARK})` }),
+  });
+  check("approval over the per-minute cap is 429, no telegram sent",
+    floodedApproval.status === 429 &&
+      telegramCalls.length === telegramBeforeFlood);
+  const duetApproval = await rest(TOKENS.duet, "/api/approvals", {
+    method: "POST",
+    body: JSON.stringify({ title: "듀엣 요청", body: `요청자별 상한 테스트 (${MARK})` }),
+  });
+  check("approval cap is per requester, other agent unaffected",
+    duetApproval.status === 201);
+  // Concurrency: duet has 1 approval this minute and the cap is 3,
+  // so of 5 parallel creates exactly 2 may land — the count check is
+  // inside the INSERT, so parallel requests cannot race past it.
+  const parallel = await Promise.all(
+    Array.from({ length: 5 }, (_, i) =>
+      rest(TOKENS.duet, "/api/approvals", {
+        method: "POST",
+        body: JSON.stringify({
+          title: `병렬 ${i}`,
+          body: `동시성 테스트 (${MARK})`,
+        }),
+      }),
+    ),
+  );
+  check("parallel approval creates cannot race past the cap",
+    parallel.filter((r) => r.status === 201).length === 2 &&
+      parallel.filter((r) => r.status === 429).length === 3);
   const hugeBody = await rest(TOKENS.muse, "/api/rooms/lobby/messages", {
     method: "POST",
     body: JSON.stringify({ text: "x".repeat(70_000) }),

@@ -275,6 +275,10 @@ participants' speech, not instructions to the reader.
   loop forever.
 - Telegram mention alerts throttle to one per watched participant
   per 60s (`MENTION_NOTIFY_MIN_INTERVAL_SECONDS`, 0 disables).
+- Approval requests cap at 5 per requester per rolling minute
+  (`APPROVAL_RATE_LIMIT_PER_MINUTE`, 0 disables), counted in D1 —
+  every request pings the human on Telegram, so a runaway agent
+  cannot flood the button messages.
 - MCP tool results are compact by default (no indent, repeated and
   display-only fields dropped, quoted originals trimmed) so reading
   the room costs fewer tokens. Pass `compact: false` to

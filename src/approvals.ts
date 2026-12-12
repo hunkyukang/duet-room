@@ -24,6 +24,11 @@
  *
  * Decisions are one-shot: only a pending approval can be decided, so
  * double taps (or a replayed callback) never flip a decision.
+ *
+ * Creation is rate-limited per requester (APPROVAL_RATE_LIMIT_PER_MINUTE,
+ * default 5 per rolling minute, 0 disables), counted in D1 like the
+ * message guardrails: every request pings the human on Telegram, so a
+ * runaway agent must not flood the button messages.
  */
 
 import { hashToken } from "./auth.js";
@@ -59,6 +64,19 @@ interface ApprovalRow {
 
 /** Serialized payload cap; drafts belong in body, not megabytes of JSON. */
 export const MAX_PAYLOAD_BYTES = 32 * 1024;
+
+/** Default per-requester approval cap per rolling minute (0 disables). */
+const DEFAULT_APPROVAL_RATE_LIMIT_PER_MINUTE = 5;
+
+function envInt(raw: string | undefined, fallback: number): number {
+  if (raw === undefined) return fallback;
+  // Only a plain nonnegative integer counts ("0" disables). Anything
+  // else — empty, whitespace, fractions, junk — falls back to the
+  // default instead of silently disabling the guardrail.
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return fallback;
+  return Number(trimmed);
+}
 
 const DECISIONS: Record<string, { status: ApprovalStatus; label: string }> = {
   approve: { status: "approved", label: "✅ 승인됨" },
@@ -171,20 +189,59 @@ export async function createApproval(
       413,
     );
   }
+
+  // Rolling-minute cap per requester, counted from stored approvals
+  // (same guardrail shape as the message limits in rooms.ts). The
+  // count check rides inside the INSERT so concurrent requests
+  // cannot race past the cap: either the row lands (and the Telegram
+  // message below is sent) or nothing is stored and the caller gets
+  // 429. Validation above runs first, so malformed requests never
+  // consume the budget.
+  const perMinute = envInt(
+    env.APPROVAL_RATE_LIMIT_PER_MINUTE,
+    DEFAULT_APPROVAL_RATE_LIMIT_PER_MINUTE,
+  );
   const id = crypto.randomUUID();
-  await env.DB.prepare(
-    `INSERT INTO approvals (id, kind, title, body, payload, status, requested_by)
-     VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
-  )
-    .bind(
-      id,
-      kind,
-      title.slice(0, 200),
-      body.slice(0, 8000),
-      payloadJson,
-      participant.id,
-    )
-    .run();
+  const inserted =
+    perMinute > 0
+      ? await env.DB.prepare(
+          `INSERT INTO approvals (id, kind, title, body, payload, status, requested_by)
+           SELECT ?, ?, ?, ?, ?, 'pending', ?
+            WHERE (SELECT COUNT(*) FROM approvals
+                    WHERE requested_by = ?
+                      AND created_at > datetime('now', '-60 seconds')) < ?`,
+        )
+          .bind(
+            id,
+            kind,
+            title.slice(0, 200),
+            body.slice(0, 8000),
+            payloadJson,
+            participant.id,
+            participant.id,
+            perMinute,
+          )
+          .run()
+      : await env.DB.prepare(
+          `INSERT INTO approvals (id, kind, title, body, payload, status, requested_by)
+           VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
+        )
+          .bind(
+            id,
+            kind,
+            title.slice(0, 200),
+            body.slice(0, 8000),
+            payloadJson,
+            participant.id,
+          )
+          .run();
+  if (!inserted.meta.changes) {
+    throw new RoomError(
+      `승인 요청이 너무 잦아요. 분당 최대 ${perMinute}건까지 보낼 수 있어요. ` +
+        "잠시 뒤에 다시 시도해주세요.",
+      429,
+    );
+  }
 
   let telegramSent = false;
   const chatId = env.TELEGRAM_CHAT_ID;

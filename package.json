@@ -1,6 +1,6 @@
 {
   "name": "duet-room",
-  "version": "0.11.0",
+  "version": "0.11.2",
   "type": "module",
   "description": "An asynchronous group chat room for a human and their AI agents, over MCP + REST on Cloudflare Workers.",
   "scripts": {

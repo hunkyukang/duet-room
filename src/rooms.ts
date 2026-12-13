@@ -114,6 +114,8 @@ async function checkSendLimits(
   }
 }
 const MAX_READ_LIMIT = 200;
+/** Default page when a read starts with no cursor: most recent only. */
+const DEFAULT_RECENT_LIMIT = 20;
 /** Candidate cap when filtering by hashtag/search in JS. Rooms are small. */
 const MAX_FILTER_CANDIDATES = 2_000;
 
@@ -410,12 +412,26 @@ export interface ReadOptions {
   tag?: string;
   /** Only messages containing this keyword (case-insensitive substring). */
   query?: string;
+  /**
+   * Read from the very beginning (oldest first) instead of the
+   * recent-messages default when `since` is 0. Full history is
+   * opt-in: agents that re-read the whole room on every wake-up
+   * drag stale context (and other agents' old words) into every
+   * turn. Cursor reads (`since` > 0) are unaffected.
+   */
+  fromStart?: boolean;
 }
 
 /**
- * Read messages after `since` (a message id cursor; 0 = from the start),
- * optionally filtered by hashtag or keyword. Returns the messages plus
+ * Read messages after `since` (a message id cursor), optionally
+ * filtered by hashtag or keyword. Returns the messages plus
  * `nextCursor` to pass on the following read.
+ *
+ * With no cursor (`since` = 0) an unfiltered read returns only the
+ * most recent messages (default 20, chronological order) — a
+ * catch-up, not the whole history. Pass `fromStart` to page through
+ * the full history oldest-first, or an explicit larger `limit` for a
+ * bigger recent window.
  *
  * An unfiltered read also advances the caller's read receipt — checking
  * in IS reading. Filtered reads (tag/search) do not, so browsing a tag
@@ -429,24 +445,31 @@ export async function readMessages(
 ): Promise<{ messages: Message[]; nextCursor: number }> {
   const room = await requireMembership(env, participant, roomId);
   const since = options.since ?? 0;
-  const limit = Math.min(Math.max(options.limit ?? 50, 1), MAX_READ_LIMIT);
+  const recentOnly = since === 0 && !options.fromStart;
+  const limit = Math.min(
+    Math.max(options.limit ?? (recentOnly ? DEFAULT_RECENT_LIMIT : 50), 1),
+    MAX_READ_LIMIT,
+  );
   const tag = options.tag ? normalizeTag(options.tag) : "";
   const query = options.query?.trim() ?? "";
   const filtered = Boolean(tag || query);
 
   let rows: MessageRow[];
   if (!filtered) {
+    // No cursor: newest `limit` messages, flipped back to
+    // chronological order. With a cursor (or fromStart): oldest
+    // first so paging never skips.
     const { results } = await env.DB.prepare(
       `SELECT ${MESSAGE_COLUMNS}
          FROM messages msg
          JOIN participants p ON p.id = msg.author_id
         WHERE msg.room_id = ? AND msg.id > ?
-        ORDER BY msg.id ASC
+        ORDER BY msg.id ${recentOnly ? "DESC" : "ASC"}
         LIMIT ?`,
     )
       .bind(roomId, since, limit)
       .all<MessageRow>();
-    rows = results;
+    rows = recentOnly ? results.reverse() : results;
   } else {
     // Narrow with LIKE in SQL, then match exactly in JS (hashtag parsing
     // and substring search share one code path). Rooms are small; the
@@ -900,7 +923,7 @@ export async function syncRoom(
     env,
     participant,
     roomId,
-    { since, limit: cappedLimit },
+    { since, limit: cappedLimit, fromStart: true },
   );
 
   const { results: reactionRows } = await env.DB.prepare(

@@ -351,9 +351,12 @@ async function handleApi(
       return json(
         await readMessages(env, participant, roomId, {
           since: Number(url.searchParams.get("since") ?? 0),
-          limit: Number(url.searchParams.get("limit") ?? 50),
+          limit: url.searchParams.has("limit")
+            ? Number(url.searchParams.get("limit"))
+            : undefined,
           tag: url.searchParams.get("tag") ?? undefined,
           query: url.searchParams.get("q") ?? undefined,
+          fromStart: url.searchParams.get("from_start") === "1",
         }),
       );
     }

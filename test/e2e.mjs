@@ -166,7 +166,7 @@ try {
   check("web chat UI is served at /",
     home.status === 200 &&
       (home.headers.get("cache-control") ?? "").includes("no-store") &&
-      homeHtml.includes("v0.11.0") &&
+      homeHtml.includes("v0.11.2") &&
       homeHtml.includes("js-error-banner") &&
       homeHtml.includes("unhandledrejection") &&
       homeHtml.includes("오류: ") &&
@@ -261,7 +261,7 @@ try {
     (home.headers.get("content-security-policy") ?? "").includes("frame-ancestors 'none'") &&
       home.headers.get("x-frame-options") === "DENY");
   const health = await fetch(`${BASE}/health`).then((r) => r.json());
-  check("health reports version 0.11.0", health.ok === true && health.version === "0.11.0");
+  check("health reports version 0.11.2", health.ok === true && health.version === "0.11.2");
 
   console.log("\n--- conversation transcript ---");
 
@@ -699,9 +699,10 @@ try {
   const replyMcp = await toolJson2("send_message", {
     room_id: "lobby", text: `저도 확인요 (${MARK})`, reply_to: targetId,
   });
-  check("MCP send_message reply_to works",
+  check("MCP send_message reply_to works (compact quote is a preview)",
     replyMcp.sent.replyTo === targetId &&
-      replyMcp.sent.replyToMessage.body.includes("#회의"));
+      replyMcp.sent.replyToMessage.preview.includes("#회의") &&
+      !("body" in replyMcp.sent.replyToMessage));
   const badReply = await rest(TOKENS.user, "/api/rooms/lobby/messages", {
     method: "POST",
     body: JSON.stringify({ text: "x", reply_to: 999999 }),
@@ -1563,6 +1564,58 @@ try {
       setWebhookCall.body.secret_token === webhookSecret &&
       JSON.stringify(setWebhookCall.body.allowed_updates) ===
         JSON.stringify(["callback_query"]));
+
+  // 10d. Recent-by-default reads (v0.11.1): no cursor means the
+  // most recent window, not the whole history; from_start opts in.
+  const recent3 = await rest(TOKENS.user,
+    "/api/rooms/lobby/messages?since=0&limit=3");
+  const oldest3 = await rest(TOKENS.user,
+    "/api/rooms/lobby/messages?since=0&limit=3&from_start=1");
+  check("since=0 returns the most recent messages, chronological",
+    recent3.data.messages.length === 3 &&
+      recent3.data.messages[0].id < recent3.data.messages[2].id &&
+      recent3.data.nextCursor === recent3.data.messages[2].id &&
+      recent3.data.messages[0].id > oldest3.data.messages[2].id);
+  check("from_start=1 pages the full history oldest-first",
+    oldest3.data.messages.length === 3 &&
+      oldest3.data.messages[0].id < oldest3.data.messages[2].id);
+  const mcpRecent = await toolJson2("read_messages", { room_id: "lobby" });
+  check("MCP read with no cursor defaults to recent 20",
+    mcpRecent.messages.length <= 20 &&
+      mcpRecent.nextCursor ===
+        mcpRecent.messages[mcpRecent.messages.length - 1].id &&
+      mcpRecent.nextCursor === recent3.data.nextCursor);
+  const mcpFromStart = await toolJson2("read_messages",
+    { room_id: "lobby", since: 0, limit: 3, from_start: true });
+  check("MCP from_start=true reads oldest first",
+    mcpFromStart.messages[0].id === oldest3.data.messages[0].id);
+
+  // 10e. Compact quote preview + tool description (v0.11.2).
+  const longOriginal = await rest(TOKENS.user, "/api/rooms/lobby/messages", {
+    method: "POST",
+    body: JSON.stringify({ text: "긴 원문 ".repeat(40) + `(${MARK})` }),
+  });
+  const longReply = await toolJson2("send_message", {
+    room_id: "lobby", text: `긴 원문 답장 (${MARK})`,
+    reply_to: longOriginal.data.sent.id,
+  });
+  check("compact replyToMessage is an 80-char preview, no full body",
+    [...longReply.sent.replyToMessage.preview].length === 81 &&
+      longReply.sent.replyToMessage.preview.endsWith("…") &&
+      !("body" in longReply.sent.replyToMessage) &&
+      longReply.sent.replyToMessage.id === longOriginal.data.sent.id);
+  const longReplyFull = await toolJson2("send_message", {
+    room_id: "lobby", text: `긴 원문 답장 전체 (${MARK})`,
+    reply_to: longOriginal.data.sent.id, compact: false,
+  });
+  check("compact=false keeps the full quoted body",
+    longReplyFull.sent.replyToMessage.body === longOriginal.data.sent.body);
+  const toolList = await duet2.listTools();
+  const readTool = toolList.tools.find((t) => t.name === "read_messages");
+  check("read_messages description: omit since = recent, 0 is not the beginning",
+    readTool.description.includes("Omit since") &&
+      readTool.description.includes("NOT the beginning") &&
+      readTool.inputSchema.properties.since.default === undefined);
 
   await duet2.close();
 

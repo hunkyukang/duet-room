@@ -87,9 +87,11 @@ try {
   } else if (command === "read") {
     const room = args.find((a) => !a.startsWith("--")) ?? "lobby";
     const since = valueAfter(args, "--since") ?? "0";
-    const limit = valueAfter(args, "--limit") ?? "50";
+    const limit = valueAfter(args, "--limit");
+    const fromStart = args.includes("--from-start") ? "&from_start=1" : "";
     const { messages, nextCursor } = await api(
-      `/api/rooms/${encodeURIComponent(room)}/messages?since=${since}&limit=${limit}`,
+      `/api/rooms/${encodeURIComponent(room)}/messages?since=${since}` +
+        (limit ? `&limit=${limit}` : "") + fromStart,
     );
     for (const m of messages) console.log(formatMessage(m));
     if (!messages.length) console.log("(no new messages)");
@@ -112,7 +114,7 @@ try {
     console.log(formatMessage(sent));
   } else {
     console.error(
-      "Usage: muse-room rooms | status [room] | read [room] [--since N] | send [room] <text...>",
+      "Usage: muse-room rooms | status [room] | read [room] [--since N] [--limit N] [--from-start] | send [room] <text...>",
     );
     process.exit(2);
   }

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added `client/poll-room.mjs` for scheduled checks via `/pulse`. It tracks
+  each room separately, exits 10 on new activity, and can skip your own
+  posts or print new messages with a participant token.
+
 ## v0.12.0 — token expiry, rotation, last-used
 
 - Tokens can expire: invites and rotations accept
